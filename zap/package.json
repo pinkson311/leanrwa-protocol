@@ -1,0 +1,18 @@
+{
+  "name": "@leanrwa/mev-zap",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "MEV-protected 1-click SOL Zap SDK for LeanRWA 8-pool xStocks Farm (Jupiter + Pyth Guard + Jito jitodontfront bundles)",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "test": "npm run build && node --test test/zap.test.mjs"
+  },
+  "dependencies": {
+    "@solana/web3.js": "^1.98.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.0"
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "cluster": "devnet",
+  "payer": "3FVL2Yyzm1tGkzKEeq72nib1bYAZSnQdpMFZP1j7EcF5",
+  "pools": [
+    {
+      "pool_id": 0,
+      "symbol": "SPYx",
+      "mint": "ABeEjsXgNmV4z2wi6yrsoGKEk9NxhzSGSUUmXygcnwQB"
+    },
+    {
+      "pool_id": 1,
+      "symbol": "QQQx",
+      "mint": "8sMXCvUSmFwws2gHDRAdZrkFksJPJVT9HAhVNvExAMjJ"
+    },
+    {
+      "pool_id": 2,
+      "symbol": "NVDAx",
+      "mint": "DGTY8LLoFJw1HiFg7ynQPR5EKfnbowME1CkCAPknzfjE"
+    },
+    {
+      "pool_id": 3,
+      "symbol": "TSLAx",
+      "mint": "4Q99oSYZQFnSZkoTWBPko8z64h2MWs9RnLdhpY8psTSU"
+    },
+    {
+      "pool_id": 4,
+      "symbol": "GOOGLx",
+      "mint": "DVe2e1XqvvxcD4mQTiWWoJzmsKnLXtjCD4A272Qkxrnc"
+    },
+    {
+      "pool_id": 5,
+      "symbol": "GLDx",
+      "mint": "FEE6nDgpHV3KWmi1V4dZ1rp21ZYif68XvLrSdyJs6XkJ"
+    },
+    {
+      "pool_id": 6,
+      "symbol": "COINx",
+      "mint": "4SPyympEGF6dJ36AumM8xahE3pKeHBUi6Kjaq7UXn5uv"
+    },
+    {
+      "pool_id": 7,
+      "symbol": "METAx",
+      "mint": "EGvFRXadoB4QifsMq4TBVZKsKPY8NubaE7ZDTDk92baZ"
+    }
+  ]
+}

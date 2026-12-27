@@ -1,0 +1,180 @@
+{
+  "cluster": "mainnet-beta",
+  "token": {
+    "name": "LeanRWA",
+    "symbol": "LRWA",
+    "decimals": 6,
+    "initial_supply": 1000000,
+    "supply_mode": "fixed_mint_revoked",
+    "mint_authority": "revoked",
+    "freeze_authority": "revoked",
+    "vanity_suffix_examples": ["LRWA", "Lrwa", "RWA", "rwa"]
+  },
+  "fair_launch": {
+    "launcher": "Lean Instant DAMM v2",
+    "launcher_program": "5QF8ShqABQuYEyA1WESXtKYKVmvAVTD1cBgQtJAUbyDq",
+    "raise_currency": "SOL",
+    "fill_mode": "pro_rata",
+    "duration_seconds": 86400,
+    "soft_cap_sol": 25,
+    "hard_cap_sol": 45,
+    "pool_bps": 9500,
+    "launch_fee_bps": 500,
+    "allocations": {
+      "pool_tokens": 250000,
+      "contributors": 350000,
+      "farm_reward_vault": 250000,
+      "liquidity_reserve_vault": 150000,
+      "team": 0
+    },
+    "damm_v2_fee_schedule": {
+      "collect_fee_mode": "quote_only_wsol",
+      "opening_fee_pct": 50,
+      "base_fee_pct": 2,
+      "periods": 10,
+      "period_frequency_seconds": 60,
+      "reduction_factor": 48000000,
+      "dynamic_fee_enabled": true
+    }
+  },
+  "crop_growth": {
+    "early_harvest_hours": 48,
+    "early_harvest_burn_bps": 1500,
+    "stages": [
+      { "name": "Sprout", "min_hours": 0, "max_hours": 48, "multiplier": 1.0, "early_burn_pct": 15 },
+      { "name": "Seedling", "min_hours": 48, "max_hours": 72, "multiplier": 1.0, "early_burn_pct": 0 },
+      { "name": "Growing", "min_hours": 72, "max_hours": 264, "multiplier": 1.5, "early_burn_pct": 0 },
+      { "name": "Golden Harvest", "min_hours": 264, "max_hours": null, "multiplier": 2.0, "early_burn_pct": 0 }
+    ]
+  },
+  "real_yield_barn": {
+    "version": 3,
+    "barn_account_bytes": 1689,
+    "position_account_bytes": 265,
+    "in_place_v1_upgrade_supported": false,
+    "stake_token": "LRWA",
+    "reward_tokens": "all_8_xstocks",
+    "deposit_fee_bps": 500,
+    "minimum_gross_raw": 1000000,
+    "deposit_fee_share_bps": 5000,
+    "empty_barn_fee_share_bps": 0,
+    "stream_window_seconds": 604800,
+    "stream_mode": "linear_7d_queued_dust_rollover",
+    "rollover_threshold_fraction": "1/16",
+    "pauses_when_empty": true,
+    "anti_instant_capture": true,
+    "utc_midnight_snapshots": 8,
+    "indexed_completed_utc_days": 7,
+    "auto_compounded": false,
+    "hypothetical_apy_assumptions": "daily_reinvestment_and_unchanged_fee_rate",
+    "stream_tradeoffs": [
+      "dust_below_one_sixteenth_queues_in_pending_without_extending_active_stream",
+      "material_funding_at_or_above_one_sixteenth_rolls_remaining_plus_queued_over_7d"
+    ],
+    "lockup_seconds": 0,
+    "withdrawal_penalty_bps": 0
+  },
+  "mev_zap": {
+    "sol_pyth_feed_id": "0xef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
+    "jito_dont_front": "jitodontfront111111111111111111111111111111",
+    "default_slippage_bps": 40,
+    "max_pyth_deviation_bps": 100,
+    "max_bundle_legs": 5,
+    "presets": {
+      "single_spy": ["SPYx"],
+      "single_nvda": ["NVDAx"],
+      "pair_core": ["SPYx", "GLDx"],
+      "pair_ai": ["NVDAx", "TSLAx"],
+      "trio_flagship": ["SPYx", "NVDAx", "TSLAx"],
+      "basket5_rwa": ["SPYx", "NVDAx", "TSLAx", "GOOGLx", "GLDx"]
+    }
+  },
+  "xstocks_farm": {
+    "token_program": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+    "fixed_farm_reserve": 250000,
+    "daily_emission_tier0_total": 1200,
+    "daily_emission_tier0_per_pool": 150,
+    "max_golden_harvest_daily_total": 2400,
+    "max_golden_harvest_daily_per_pool": 300,
+    "halving_schedule": "peak_spent_plus_twice_outstanding_base",
+    "deposit_fee_bps": 500,
+    "minimum_gross_raw": 1000000,
+    "warmup_seconds": 86400,
+    "withdrawal_fee_bps": 0,
+    "weight_mode": "equal",
+    "pools": [
+      {
+        "pool_id": 0,
+        "symbol": "SPYx",
+        "name": "SP500 xStock",
+        "mint": "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W",
+        "pyth_feed_id": "0x19e09bb805456ada3979a7d1cbb4b6d63babc3a0f8e8a9509f68afa5c4c11cd5",
+        "decimals": 8,
+        "weight_share": "1/8"
+      },
+      {
+        "pool_id": 1,
+        "symbol": "QQQx",
+        "name": "Nasdaq-100 xStock",
+        "mint": "Xs8S1uUs1zvS2p7iwtsG3b6fkhpvmwz4GYU3gWAmWHZ",
+        "pyth_feed_id": "0x9695e2b96ea7b3859da9ed25b7a46a920a776e2fdae19a7bcfdf2b219230452d",
+        "decimals": 8,
+        "weight_share": "1/8"
+      },
+      {
+        "pool_id": 2,
+        "symbol": "NVDAx",
+        "name": "NVIDIA xStock",
+        "mint": "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+        "pyth_feed_id": "0xb1073854ed24cbc755dc527418f52b7d271f6cc967bbf8d8129112b18860a593",
+        "decimals": 8,
+        "weight_share": "1/8"
+      },
+      {
+        "pool_id": 3,
+        "symbol": "TSLAx",
+        "name": "Tesla xStock",
+        "mint": "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB",
+        "pyth_feed_id": "0x16dad506d7db8da01c87581c87ca897a012a153557d4d578c3b9c9e1bc0632f1",
+        "decimals": 8,
+        "weight_share": "1/8"
+      },
+      {
+        "pool_id": 4,
+        "symbol": "GOOGLx",
+        "name": "Alphabet xStock",
+        "mint": "XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN",
+        "pyth_feed_id": "0x5a48c03e9b9cb337801073ed9d166817473697efff0d138874e0f6a33d6d5aa6",
+        "decimals": 8,
+        "weight_share": "1/8"
+      },
+      {
+        "pool_id": 5,
+        "symbol": "GLDx",
+        "name": "Gold xStock",
+        "mint": "Xsv9hRk1z5ystj9MhnA7Lq4vjSsLwzL2nxrwmwtD3re",
+        "pyth_feed_id": "0xe190f467043db04548200354889dfe0d9d314c08b8d4e62fabf4d5a3140fecca",
+        "decimals": 8,
+        "weight_share": "1/8"
+      },
+      {
+        "pool_id": 6,
+        "symbol": "COINx",
+        "name": "Coinbase xStock",
+        "mint": "Xs7ZdzSHLU9ftNJsii5fCeJhoRWSC32SQGzGQtePxNu",
+        "pyth_feed_id": "0xfee33f2a978bf32dd6b662b65ba8083c6773b494f8401194ec1870c640860245",
+        "decimals": 8,
+        "weight_share": "1/8"
+      },
+      {
+        "pool_id": 7,
+        "symbol": "METAx",
+        "name": "Meta xStock",
+        "mint": "Xsa62P5mvPszXL1krVUnU5ar38bBSVcWAB6fmPCo5Zu",
+        "pyth_feed_id": "0x78a3e3b8e676a8f73c439f5d749737034b139bbbe899ba5775216fba596607fe",
+        "decimals": 8,
+        "weight_share": "1/8"
+      }
+    ]
+  }
+}

@@ -1,0 +1,160 @@
+# Permissionless keeper
+
+[Protocol rules](../docs/protocol.md) · [Release manifest](#release-contract) · [Instruction layout](#damm-v2-instructions) · [Tests](../docs/testing.md)
+
+The keeper reads Solana state, checks the eligible actions and simulates an unsigned transaction. A separate operator can sign the verified transaction with an ordinary fee payer. No team key, stake or pool position is needed to call the four maintenance instructions.
+
+| Call | What the program checks |
+| --- | --- |
+| `observe` | Pool state, observation timing and the history used to publish a filtered price |
+| `reprice` | Settlement clock, price history, working inventory and the resulting liquidity |
+| `sale` | Price, pending treasury tokens, cooldown, quote and depth |
+| `buy` | Drawdown, accounted SOL proceeds, burn budget, cooldown, quote and depth |
+
+The router and observer enforce their own rules on-chain. If all keepers stop submitting transactions, no new observations or settlements happen until another caller resumes. A stale window needs fresh observations before settlement can resume.
+
+## Operating guide
+
+Use Python 3.12 with [solders 0.29.0](requirements.txt) from the repository root. For a reviewed release, set `KEEPER_RPC_URL` to a trusted HTTPS mainnet endpoint and `KEEPER_MANIFEST_SHA256` to the independently authenticated SHA-256 of the exact manifest bytes. The examples use `$Manifest` for the path and `$PayerAddress` for a funded on-curve public address. Supply no signing material.
+
+```powershell
+python -B -m keeper --config $Manifest --payer $PayerAddress --once --dry-run
+python -B -m keeper --config $Manifest --payer $PayerAddress --watch --dry-run
+python -B -m keeper --config $Manifest --payer $PayerAddress --watch --polls 10 --dry-run
+python -B -m keeper --config $Manifest --payer $PayerAddress --action observe --prepare
+python -B -m keeper --config $Manifest --payer $PayerAddress --action reprice --prepare
+```
+
+**Watch.** V5 polls immediately. `--watch` runs until interrupted with Ctrl+C. Add `--polls N` for exactly N attempts, including the first poll and any failures. Without `--watch`, the keeper polls once. Each gap uses a fresh uniform integer draw from **50 through 70 seconds inclusive**. The local monotonic clock measures the interval from the previous poll's start, so RPC time counts toward the delay. If a poll misses its deadline, the keeper waits a full interval from completion and skips the missed wake. There is no fixed interval override for v5.
+
+**Checks on each wake.** The default `--action auto` reads one confirmed bank, checks whether an observation is due and screens settlement, sale and buyback independently. An explicit action selects only that candidate. The randomness only schedules local wakeups. Any payer can settle when **chain Clock ≥ last committed tick + 120 seconds**, subject to feed and account checks. A delayed settlement accrues at most 300 seconds. Sale and buyback have independent cooldowns.
+
+**Warmup and gaps.** Auto can simulate `observe` on initialized accounts once 60 seconds have elapsed since the last sample, including during the first 15 minutes and the 24-hour floating launch warmup. A gap over 240 seconds restarts the window on the next confirmed observation. An empty or stale publication blocks price-dependent actions while sampling continues. Polling and simulation alone never advance the on-chain sampler or tick.
+
+**External signer sequence.** When observation and settlement are both due, confirm `observe` first. Then read a fresh bank, check the new publication, raw observations and tick, and re-simulate `reprice` before signing it. Discard the earlier settlement bytes. The unsigned CLI builds candidates from the same snapshot and simulates them independently. Simulations can run at later slots. A watch can repeat candidates. Verify program IDs, writable accounts, tag, costs, state and expiry independently.
+
+Each poll prints JSON with the ABI, slot, Clock time, filtered price and peak, prior peak, mint reference, `eligibleAt`, candidates, failures and any idle reason. `eligibleAt` is the earliest chain timestamp for settlement. It can pass during warmup. Observation candidates include `signerGuidance` in the report. `--prepare` adds `unsignedTransactionBase64` only to successful simulations. Snapshot errors go to stderr. A watch starts a fresh poll after a failure. Exit codes are 0 for success, 1 for any failed poll or simulation, 2 for invalid options or configuration and 130 for Ctrl+C.
+
+Treat integers as exact. Prices are lamports per whole X. X balances use millionths of a token and Y balances use lamports. For v5, `spot` is the current pool price, `activeX/Y` the full active inventory and `workingX/Y` the working position's withdrawable principal. `dustX/Y` are the tick's reinvestable balances. `untrackedX/Y` are extra working-account deposits. `economicSupply` includes accrued unpaid rewards and holder-burn reconciliation at bank time. `burnFloorX` is that supply divided by 1,000 and rounded up in base units. Fields appear only when the corresponding accounts were checked.
+
+## Release contract
+
+The v5 manifest is one JSON object. Only `leanProgram` is optional. The CLI requires `--version v5` by default. An explicit historical version must agree with its pinned manifest. There is no fallback. Loader pins and independent review of the compiled bindings are necessary because the public client cannot establish which addresses a custom program embeds from its ID alone.
+
+| Field | Value |
+|---|---|
+| `cluster`, `abi` | `mainnet-beta`, `integrated-price520-v5` |
+| `market`, `observer` | Router and observer program IDs. The keeper requires both programs to have no upgrade authority. |
+| `x`, `pool` | Six-decimal classic SPL mint and customizable DAMM v2 X/wSOL pool |
+| `launch`, `lpKey` | Reviewed Lean launch account and the inherited position NFT mint at bytes 712–743 of its finalized record. Both are required base58 public keys. |
+| `leanProgram` | Reviewed Lean SOL DAMM v2 launcher ID. Omission selects Split for compatibility. Instant requires its explicit ID. |
+| `fee_wallet` | Must match the [LeanRWA Farm and LP recipient](../config/fee-wallet.txt). Maintenance instructions omit this wallet. |
+| `code` | Object with exactly `market`, `observer`, `cp`. Values are lowercase SHA-256 hex of loader-v3 ProgramData from byte 45 to the end, including padding |
+| `cp_authority` | DAMM upgrade authority public key, or JSON null for immutable code |
+
+Prepare the manifest from the LeanRWA deployment and finalized sale. Verify both program payloads, their upgrade authorities and the external DAMM program first. Local and devnet fixtures cannot establish a production release.
+
+The [transport](rpc.py) verifies mainnet genesis, reads programs, ProgramData and accounts in one confirmed batch and checks Clock against the context slot. The two sale pins let the keeper fetch the inherited accounts in that same batch. Each subsequent poll enforces a nonregressing minimum slot. The endpoint sees the payer and simulated bytes and can fabricate responses. Program hashes, upgrade authorities and simulation are point-in-time checks.
+
+Each transaction must fit the legacy 1,232-byte limit and contains one zero signature, a compute limit and one keeper instruction. The runner simulates twice with signature verification and blockhash replacement disabled, checks block height against expiry and exports only the final simulated bytes. V5 settlement keeps **1,400,000 CU** because a simulated skip can become a full rebalance. Treasury sales and buys retain 600,000 CU so a new quote can use a longer search. Other operations use measured CU plus 20% rounded up within the ceiling. No priority fee is added. Routine observation expects no CPI. First-time account creation requires the System Program and is separate from polling.
+
+## Lean launch and custody
+
+The keeper accepts only the Split and Instant SOL DAMM v2 IDs in the [launcher registry](protocol.py). [Executable pins](protocol.py) specify each launcher’s ELF length and SHA-256. The selected launcher must have no upgrade authority and any extra ProgramData bytes must be zero. The [fixture hashes](../programs/treasury/tests/lean_sale.md#reproduce-locally) identify both builds. A scheduled launch alone does not identify the launcher.
+
+[`Bank.verify_launch()`](accounts.py) checks a finalized sale before adoption without authorizing work. [The decoder](launch.py) checks the 744-byte `LLAUNCH1` record, selected owner, authority bump, SOL quote, DAMM venue, final state, decimals, mint and pool. The recorded router ID and digest at offsets 472 and 504 must match the manifest. At handover the router’s `mint` PDA receives mint authority and the unlocked original LP. Tag 6 funds the two vaults and revokes mint authority. Subsequent v5 snapshots require the authority to be absent. The live pool creator must be the selected launcher’s `[b"auth", launch]` PDA.
+
+Every polling snapshot checks the inherited and working positions, including observation during warmup. Reports include `leanProgram`, `launch`, `lpKey`, `passiveLiquidity` and `workingLiquidity`. Polling ignores sale timing, fill policy, allocations, contributions, claims and the launch record’s copy of fees. Review [sale terms](../docs/protocol.md) separately.
+
+- [Bindings](protocol.py) derive the pool under `cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG` from `cpool` and the mints sorted by descending bytes. The vault seeds are `token_vault`, mint, pool. Pool authority and event use `pool_authority` and `__event_authority`. Each 408-byte DAMM position derives from `position` and its own NFT mint.
+
+| Role | NFT mint | Token-2022 holding account | Holder |
+|---|---|---|---|
+| Working | Router `position` PDA | DAMM `position_nft_account` PDA for that mint, 165 bytes | Router `lp` PDA |
+| Passive | Lean `lpKey`, called `passive` in the role map | Associated token account derived from holder, Token-2022 and `lpKey`, 170 bytes with ImmutableOwner | Router `mint` PDA |
+
+Both positions must be unlocked. At adoption tag 3 retains `floor(inherited L / 100)` in the original position. The keeper checks that current passive, working and permanently locked liquidity together fit within the live total. Working liquidity can change and unrelated LPs may join. Polling does not reconstruct opening deposits or impose a continuing ratio.
+
+## DAMM v2 instructions
+
+The observer's `price` and `observations` PDAs hold the feed and history. Other market PDA names below are their literal seeds.
+
+The [builders](damm.py) use one byte of instruction data. Ordered account names below use `+` for writable. The only required signer is the fee payer. Only observation includes `payer` in its instruction metas. No passive position, depositor, transfer destination, bin, liquidity hint or caller-selected amount enters settlement.
+
+| Action | Program and tag | Ordered metas |
+|---|---|---|
+| observe | Observer 0 | `payer+ price+ observations+ pool system` |
+| sale | Market 0 | `book+ price treasury asset+ proceeds+ pool+ rx+ ry+ pool_authority event x+ y token cp` |
+| buy | Market 1 | Sale metas followed by `farm+` |
+| reprice | Market 2 | `tick+ price lp working-x+ working-y+ pool+ rx+ ry+ pool_authority event x+ y token cp workPosition+ workNFTAccount mint asset+ book+ observations liquidity_vault+ farm+` |
+
+**Tag 2 requires 22 accounts.** Include the observer's read-only `observations` PDA (168 bytes, `DAMMOBS2`) followed by writable `liquidity_vault` and `farm` for every reprice, including burns and zero changes. Only `observe` writes history. Rebuild older transactions. The router rejects missing or invalid history, including a head timestamp that differs from the latest publication.
+
+Both Lean finalization orders derive the same pool PDA. In SOL-only mode wSOL must be token B. The keeper accepts only matching mint and vault pairs at offsets 168–295, either `x y rx ry` or `y x ry rx`. The report sets `quoteFirst` to true for wSOL first. The instruction accounts above always stay in X/Y order. The keeper maps live inventory, recorded amounts and protocol fees into X/Y before checking custody and backing.
+
+For the native Q64.64 square root `s`, the observer price in lamports per whole X is `floor(10^6 × s² / 2^128)` with X first or `floor(10^6 × 2^128 / s²)` with wSOL first. Both round once. Depth and swap screening follow the router's native A/B arithmetic. Selling X inputs A when X is first and B when wSOL is first. Buying X uses the opposite direction.
+
+The [snapshot checks](accounts.py) cover executable pins, ownership, SPL mint authority, decimals, token state, wrapped backing and recorded balances. [DAMM checks](damm_state.py) require the enabled 1,112-byte layout 1 pool, a supported fixed or linear schedule, valid live dynamic fee parameters, a supported collection mode and no compounding. With timestamp activation (byte 480 = 1), the activation time must be positive and no later than the bank clock. The opening square root at 152 must lie strictly between `4295048016` and `79226673521066979257578248091`. The live square root at 456 can move independently. The keeper uses the full range for inventory, depth and swap screening. It accepts positive observer samples below one million lamports per X. A spot below one lamport cannot produce a valid sample. Third-party liquidity counts toward trade depth. Fees and unsolicited transfers do not.
+
+### Observations and settlement
+
+`observe` requires initialized accounts. History stores the last sample timestamp at byte 8, raw head price at 16, window start at 24, count at 32 and up to fifteen newest-first (u64 price, u8 seconds) records starting at 33. Each bucket uses a fixed 60-second equal weight with a `±20%` per-sample clamp relative to the published price. The observer publishes the lower equal-weight median of the 15-slot (900-second) window. A gap over 240 seconds restarts the window and preserves the previous high and reference.
+
+`reprice`, `sale` and `buy` require a publication at most 240 seconds old (`ATHREF03`), and `sale`/`buy` additionally wait until 24 hours after pool activation. The [filtered rates](../docs/protocol.md) give burns priority at a drawdown of at least 10% from the running high. Burn one tenth of the drawdown per six hours. At a 15% drawdown or deeper, the running high becomes the mint reference. Outside the burn region, release from the liquidity reserve one tenth of the gain above that reference per three hours, or 0.1% per six hours from 95% through 100% of the reference. Otherwise pause.
+
+Tag 2 caps expansion at the available reserve before the 90/10 working liquidity and treasury split. Fractional tenths carry forward on executed releases.
+
+- **Expansion only.** While the median lags a sell-off, skip the entire release if current pool spot, the raw head (offset 16) and the left endpoint of the latest complete interval (offset 33) are **all ≤ 90% of the filtered running high**. One reading above the threshold clears this check. Raw samples cannot trigger a burn.
+- **Burn only.** Skip if subtracting the full burn from redeemable working X or rounding the projected redeposit leaves less than `ceil(pre-burn economic supply / 1000)` base units. Equality passes. Dust and donations cannot rescue a short position.
+- **Either direction.** Skip if `workingY + dustY` is zero except at the X-only endpoint (minimum root with X first, maximum with wSOL first). Separately, before moving liquidity or supply, skip the entire rebalance if the solved post-swap spot rounds down outside `1..=u64::MAX` lamports per whole X.
+
+**A skip still needs tag 2.** A committed skip records chain time and the processed high while preserving LP balances, SPL supply, dust and treasury carry. Farm accrual and reconciliation still apply. Recheck from the new timestamp without catch-up. A failed instruction leaves the tick unchanged. Trades can still take spot outside the observer's range.
+
+### Treasury quotes
+
+Sales and buys have independent 900-second cooldowns. The [polling checks](damm_state.py) use the native pool order. Depth caps input at the spot equivalent of 1% of active output inventory. For filtered price `P` in lamports per X and input `n` in the smallest input units, use the following limits. Let `r = (10⁹ − current fee numerator) / 10⁹`. Keep the fraction exact until the final rounding.
+
+| Action | Price gate | First input `hi` | Minimum net output |
+| --- | --- | --- | --- |
+| Sell X | Above 95% of filtered high | `min(pending X, depth)` | `ceil(n × P × 99 × r / 100,000,000)` lamports |
+| Buy X | At or below 80% of filtered high | `min(turn share, accounted proceeds, budget − spent, depth)` | `ceil(n × 1,000,000 × 99 × r / (P × 100))` X base units |
+
+For SOL-only buys the curve receives `floor(n × r)`. For all output-fee trades the user receives `floor(gross × r)`. The keeper reads the timestamp schedule and DAMM volatility accumulator from the same snapshot as spot. Try `hi` first. A passing quote keeps the root in range and returns positive net output between the minimum and `floor(active output / 100)`, inclusive. On a miss, start at `lo = 0`. While `hi − lo > 1`, test `lo + floor((hi − lo) / 2)`. Raise `lo` on a pass and lower `hi` on a miss. Use the final `lo`. Rounding can hide valid fills, including whole-token sales. Zero suppresses the candidate. If the router finds no passing quote, it returns `Custom(4)` without consuming a turn or cooldown.
+
+The router repeats the search at execution. The first successful buy snapshots proceeds for 24 quarter-hour turns, assigning extra lamports to the earliest turns. A smaller buy consumes that turn, debits only the actual spend and burns the measured X receipt. Later shares stay fixed. Missed turns do not stack. Unspent proceeds stay booked for the next budget.
+
+### Offline v5 API
+
+Use a single authenticated bank and a map from public keys to `solders.account.Account`. The offline caller verifies the finalized launch against both pins, programs, custody, budget, pool and fee payer. Use `keeper.accounts.Bank` for the complete polling checks. The direct builders validate the role map, action-specific feed and timing. The four-argument address helper supplies prelaunch build bindings only. Use the bank Clock for `now`. Use a different payer for settlement if desired.
+
+```python
+from keeper import damm
+from keeper.protocol import FEE_WALLET
+
+keys = damm.addresses(market, observer, x, payer, launch, lp_key, lean_program=lean_program)
+keys["fee_wallet"] = FEE_WALLET
+due = damm.eligible_at(keys, accounts, now)
+if now >= due and damm.read_feed(keys, accounts, now):
+    wire = damm.unsigned(keys, accounts, now, blockhash, action="reprice")
+    tx = damm.verify_unsigned(wire, keys, accounts, now, blockhash, action="reprice")
+```
+
+Use `tick`, `price` and `observations` for a settlement snapshot. The offline tag 2 builder reads tick and feed data and includes the history address. The polling client checks the history bytes. The router decides whether to skip at execution. For observation, include `price`, `observations` and `pool`. For swaps, the offline builder checks the filtered price gate. Check cooldowns, available funds and quotes separately with the polling client.
+
+`damm.read_feed` returns an empty tuple before the first publication and rejects stale data. Use `Bank.snapshot("auto")` during warmup or after a gap. A missing farm blocks buy and reprice, but auto mode can still report observations, sales or no work. Verify the farm separately after adoption. Invalid inputs and altered transactions raise `keeper.protocol.Refused`.
+
+## Integrated account checks
+
+The v5 observer publishes a 520-byte feed (`ATHREF03`; archived v4 keeps `ATHREF02`). Bytes 0–31 repeat the newest record's first four fields. Bytes 32–511 hold up to twelve newest-first records of five little-endian u64 values for time, price, running peak, prior peak and mint reference. Bytes 512–519 contain `ATHREF03` after publication (v5 requires 12 consecutive gap-free rows to raise `high` post-warmup). Only the unpublished feed is all zero. Each rate accrues from its publication forward. Settlement integrates up to 300 seconds since the last tick, discarding earlier exposure on a change between mint, pause and burn.
+
+The market owns the PDAs below. LeanRWA uses farm version 3 and book version 2 at byte 0. The tick version must match the selected ABI. Numbers are little endian. Offsets are in bytes.
+
+| PDA | Length | Fields |
+|---|---:|---|
+| `farm` | 329 | Last accrual at 9, issued at 33, peak commitment at 41, tracked SPL supply at 49, initial supply at 57, rewards spent (paid or burned) at 65 and eight 32-byte subpools starting at 73. |
+| `tick` v5 | 34 | Version 5 at 0, u64 last settlement at 1, u64 processed peak at 9, u8 sale remainder (0–9) at 17, u64 working X dust at 18 and u64 working Y dust at 26. The previous 74-byte v5 layout is rejected. |
+| `tick` v4 | 74 | Last settlement, high, treasury remainder, archived commitment and sub-bin carry. |
+| `tick` v3 | 106 | Last successful tick time at 1 and consumed high at 9, both u64. Eleven upcoming gross u64 slices occupy bytes 17–104, earliest first. Byte 105 holds the treasury remainder (0–9). |
+| `book` | 65 | Eight u64 values starting at 1. Pending sale, accounted proceeds, window start, budget, last buy interval plus one, spent, last sale time and last buy time. |
+
+The [farm ledger](../programs/farm/README.md) tracks reward obligations separately from SPL supply. Spent rewards plus twice the unpaid base must stay below 250,000 LRWA. The keeper checks that physical supply is at most the tracked supply and that neither exceeds 1,000,000 LRWA. The router reconciles holder burns before settlement.

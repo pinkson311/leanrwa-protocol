@@ -1,0 +1,29 @@
+# Local configuration and identity material
+.env
+.env.*
+.local/
+*.dpapi
+*.pem
+*.key
+*.rbr
+*keypair*.json
+addresses.json
+manifest.json
+*.db
+*.sqlite*
+*.log
+
+# Toolchains
+target/
+*.so
+*.dylib
+*.dll
+*.exe
+.venv/
+.devnet/
+zap/node_modules/
+zap/dist/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.DS_Store

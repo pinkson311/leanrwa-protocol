@@ -1,0 +1,11 @@
+{
+  "name": "LeanRWA",
+  "symbol": "LRWA",
+  "description": "LeanRWA (LRWA) is a Solana token capped at 1,000,000 LRWA. Eight xStock pools distribute rewards from a pre-funded vault. Liquidity expansion uses existing LRWA.",
+  "image": "",
+  "external_url": "",
+  "extensions": {
+    "fair_launch": "Lean Instant DAMM v2 (SOL)",
+    "rwa_farm": ["SPYx", "QQQx", "NVDAx", "TSLAx", "GOOGLx", "GLDx", "COINx", "METAx"]
+  }
+}
