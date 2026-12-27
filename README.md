@@ -65,14 +65,14 @@ Top-ups recalculate `staked_at` via stake-weighted average timestamp so a dust d
 Stake LRWA with **Tag 13**, claim earned xStocks per mint with **Tag 14**, and withdraw LRWA with **Tag 15**. There is no lockup or unstake fee.
 
 - Each farm deposit pays 5%. While LRWA is staked, half the fee rounded down funds a seven-day stream in the deposited xStock. The rest goes to the fee wallet. With no stake, existing streams pause and the fee wallet receives the full new fee.
-- A new contribution restarts only that mint’s seven-day schedule with its unreleased balance plus the new contribution. For example, after 3 days a 7 SPYx stream has released 3 SPYx. A further 7 SPYx spreads 11 SPYx over the next 7 active days. Earned rewards remain claimable. Small frequent contributions can slow release and extend the end date.
+- Incoming fee shares accumulate in `pending`. Only when `queued >= left / 16` does that mint roll `left + queued` into a fresh 7-active-day schedule. Smaller dust fees stay queued without extending the active stream and promote automatically when the active stream finishes. Earned rewards remain claimable.
 - Current APY projects the daily rate. The seven-day estimate uses indexed earnings per LRWA across seven completed UTC days. Both use current prices and assume daily reinvestment at a constant rate. Claims are manual.
 
-[Barn v2](programs/farm/README.md) requires new accounts. Funded v1 accounts cannot be upgraded in place.
+[Barn v3](programs/farm/README.md) requires fresh 1,689-byte accounts. Funded v1 (201 B) and v2 (1,561 B) accounts are rejected and cannot be upgraded in place.
 
 ### 3. Liquidity Reserve &amp; Buyback Treasury
 
-The **Observer** publishes a 15-minute lower time-weighted median spot price from Meteora DAMM v2. The **Router** adjusts working liquidity permissionlessly without touching user wallets:
+The **Observer** publishes a 15-minute equal-weight 60s-bucket lower median spot price from Meteora DAMM v2 (`DAMMOBS2` / `ATHREF03`), with `±20%` per-sample clamping, a 24h floating launch warmup, and 12-row confirmed ATH promotion. The **Router** adjusts working liquidity permissionlessly without touching user wallets:
 
 | 15-Min Filtered Median Price | Protocol Action |
 | --- | --- |
@@ -105,8 +105,8 @@ All 8 whitelisted pools use canonical Token-2022 ATAs with `8` decimals and live
 | --- | --- | --- |
 | **Router &amp; Liquidity Management** | [`programs/treasury/src/lib.rs`](programs/treasury/src/lib.rs) | Enforces `MintAuthority == None`, dispatches Tags `0–15`, manages DAMM v2 working LP &amp; Treasury buybacks |
 | **8-Pool xStocks Farm** | [`programs/farm/src/stream.rs`](programs/farm/src/stream.rs) | Fixed-vault asymptotic halving, Crop Growth `1.0×→2.0×`, `<48h` 15% SPL burn, stake-weighted timestamps |
-| **Real Yield Barn** | [`programs/farm/src/barn.rs`](programs/farm/src/barn.rs) | Barn v2 per-mint 7-day linear fee streams (`Tag 13` stake, `Tag 14` claim, `Tag 15` unstake), anti-instant capture, 8-slot UTC midnight snapshots |
-| **Price Observer** | [`programs/observation/src/filter.rs`](programs/observation/src/filter.rs) | Samples Meteora DAMM v2 spot every 30–90s and publishes 15-minute filtered lower-median TWAP |
+| **Real Yield Barn** | [`programs/farm/src/barn.rs`](programs/farm/src/barn.rs) | Barn v3 (`1,689 B`) per-mint 7-day queued dust-rollover fee streams (`Tag 13` stake, `Tag 14` pro-rata-capped claim, `Tag 15` unstake), anti-instant capture, 8-slot UTC midnight snapshots |
+| **Price Observer** | [`programs/observation/src/filter.rs`](programs/observation/src/filter.rs) | Samples Meteora DAMM v2 spot every 60–240s into 15 fixed 60s equal-weight buckets (`±20%` clamp, 24h warmup) and publishes `ATHREF03` confirmed ATH feed |
 | **MEV-Protected SOL Zap** | [`zap/src/mevZap.ts`](zap/src/mevZap.ts) | Atomic 1–5 leg Jupiter swaps with Jito `jitodontfront`, `bundleOnly`, Pyth ≤1% guard &amp; `Tag 12` zero-dust stake |
 | **Keeper Client** | [`keeper/`](keeper/) | Validates on-chain state, screens eligible ticks/buybacks, and simulates unsigned transactions |
 
@@ -114,6 +114,6 @@ All 8 whitelisted pools use canonical Token-2022 ATAs with `8` decimals and live
 
 ## Build and test
 
-See [test commands and release checks](docs/testing.md) and the [Lean models](proofs/README.md). Mainnet builds (`scripts/build_mainnet.sh`) hardcode the 8 Backed xStocks mints and pin crate metadata for path-independent reproducibility. Note: all 8 Backed xStocks Token-2022 mints retain live issuer controls (`PermanentDelegate`, `TransferHook` authority, `FreezeAuthority`, `PausableConfig`), and Meteora DAMM v2 remains upgradeable. Formal Lean 4 proofs cover the 5 abstract mathematical models, Barn v2 ABI/fixed-width arithmetic, and the exact 55 sBPF instructions of `Barn::split_and_credit_fee`; remaining Rust/CPI/account checks are verified via unit, LiteSVM, and integration tests.
+See [test commands and release checks](docs/testing.md) and the [Lean models](proofs/README.md). Mainnet builds (`scripts/build_mainnet.sh`) hardcode the 8 Backed xStocks mints and pin crate metadata for path-independent reproducibility. Note: all 8 Backed xStocks Token-2022 mints retain live issuer controls (`PermanentDelegate`, `TransferHook` authority, `FreezeAuthority`, `PausableConfig`), and Meteora DAMM v2 remains upgradeable. Formal Lean 4 proofs cover the 5 abstract mathematical models, Barn v3 ABI/fixed-width arithmetic, and the exact 77 sBPF instructions of `Barn::split_and_credit_fee`; remaining Rust/CPI/account checks are verified via unit, LiteSVM, and integration tests.
 
 [MIT License](LICENSE)
