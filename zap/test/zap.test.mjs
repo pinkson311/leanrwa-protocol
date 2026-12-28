@@ -144,12 +144,13 @@ test("a 1% minimum price guard compares the full fraction", () => {
   assert.throws(() => assertFairPriceDeviation(98_999_999n, 100_000_000n, 100), /Price Guard/);
 });
 
-test("v2 basket builds guarded v0 swaps, deposits and Jito payload offline", async t => {
-  const {WSOL_MINT, SOL_PYTH_FEED_ID, buildProtectedSolZapBundle, sendProtectedViaJito,
-         ASSOCIATED_TOKEN_PROGRAM_ID} = await import("../dist/index.js");
+test("v2 basket builds guarded v0 swaps, intermediate ATAs, deposits and Jito payload offline", async t => {
+  const {WSOL_MINT, buildProtectedSolZapBundle, sendProtectedViaJito,
+         ASSOCIATED_TOKEN_PROGRAM_ID, createAtaIdempotentInstruction} = await import("../dist/index.js");
   const {Keypair} = await import("@solana/web3.js");
   const signer = Keypair.generate();
   const owner = signer.publicKey;
+  const usdc = new PublicKey("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
   const wsol = PublicKey.findProgramAddressSync(
     [owner.toBuffer(), TOKEN_PROGRAM_ID.toBuffer(), WSOL_MINT.toBuffer()],
     ASSOCIATED_TOKEN_PROGRAM_ID)[0];
@@ -163,10 +164,15 @@ test("v2 basket builds guarded v0 swaps, deposits and Jito payload offline", asy
   const toJson = ix => ({programId: String(ix.programId), data: ix.data.toString("base64"),
     accounts: ix.keys.map(k => ({...k,pubkey: String(k.pubkey)}))});
   t.mock.method(globalThis, "fetch", async (url, init) => {
-    if (url.includes("hermes")) {
-      const ids = [SOL_PYTH_FEED_ID,...args.pools.map(i=>XSTOCK_POOLS[i].pythFeedId)];
-      return Response.json({parsed: ids.map(id=>({id:id.slice(2),price:{
-        expo:0,price:"100",conf:"0",publish_time:scenario==="stale"?1:Math.floor(Date.now()/1000)}}))});
+    if (url.includes("/price/v3")) {
+      const updatedAt = new Date(scenario === "stale" ? 1000 : Date.now()).toISOString();
+      const body = {[String(WSOL_MINT)]: {usdPrice: 100, blockId: 123}};
+      for (const i of args.pools) {
+        body[String(XSTOCK_POOLS[i].mint)] = {
+          usdPrice: 100, blockId: 123, stockData: {id: "xstocks", price: 100, updatedAt},
+        };
+      }
+      return Response.json(body);
     }
     if (url.endsWith("/bundles")) {
       const request=JSON.parse(init.body);
@@ -178,10 +184,17 @@ test("v2 basket builds guarded v0 swaps, deposits and Jito payload offline", asy
     assert.equal(q.get("amount"),"1000000000");
     assert.equal(q.get("taker"),String(owner));
     const transfer = SystemProgram.transfer({fromPubkey:owner,toPubkey:wsol,lamports:1_000_000_000});
+    const usdcAta = createAtaIdempotentInstruction(owner, owner, usdc, TOKEN_PROGRAM_ID);
+    const badAta = createAtaIdempotentInstruction(owner, Keypair.generate().publicKey, usdc, TOKEN_PROGRAM_ID);
     return Response.json({
       inputMint:String(WSOL_MINT), outputMint:scenario==="wrong"?String(owner):q.get("outputMint"),
       inAmount:q.get("amount"), outAmount:"100000000", otherAmountThreshold:"99600000",
-      slippageBps:40, routePlan:[{}], setupInstructions:[toJson(transfer)],
+      slippageBps:40,
+      routePlan:[
+        {swapInfo:{inputMint:String(WSOL_MINT), outputMint:String(usdc)}},
+        {swapInfo:{inputMint:String(usdc), outputMint:q.get("outputMint")}},
+      ],
+      setupInstructions:[toJson(transfer), toJson(scenario==="badAta" ? badAta : usdcAta)],
       swapInstruction:{programId:"JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4",
         accounts:[{pubkey:String(owner),isSigner:true,isWritable:true}],data:"AA=="},
     });
@@ -190,6 +203,7 @@ test("v2 basket builds guarded v0 swaps, deposits and Jito payload offline", asy
   assert.equal(transactions.length,2);
   for (const tx of transactions) {
     assert.ok(tx.message.staticAccountKeys.some(k=>k.equals(JITO_DONT_FRONT)));
+    assert.ok(tx.message.staticAccountKeys.some(k=>k.equals(usdc)));
     const stake = tx.message.compiledInstructions.find(i=>tx.message.staticAccountKeys[i.programIdIndex].equals(protocol.router));
     assert.equal(stake.data[0],12);
     assert.equal(Buffer.from(stake.data).readBigUInt64LE(2),99_600_000n);
@@ -198,6 +212,8 @@ test("v2 basket builds guarded v0 swaps, deposits and Jito payload offline", asy
   assert.equal(await sendProtectedViaJito(transactions),"fixture-bundle");
   scenario="wrong";
   await assert.rejects(buildProtectedSolZapBundle(args), /does not match/);
+  scenario="badAta";
+  await assert.rejects(buildProtectedSolZapBundle(args), /Unsupported Jupiter setup/);
   scenario="stale";
   await assert.rejects(buildProtectedSolZapBundle(args), /Stale/);
 });
@@ -211,8 +227,8 @@ test("direct and delta deposits reject a changed fee and dust below 0.01 xStock"
   assert.equal(buildDepositInstruction(protocol,wallet,"SPYx",1_000_000n).data.readBigUInt64LE(2), 1_000_000n);
 });
 
-test("buildProtectedZapOutTx enforces Pyth guard, Jupiter program pin, and setup allowlist", async t => {
-  const {WSOL_MINT, SOL_PYTH_FEED_ID, buildProtectedZapOutTx} = await import("../dist/index.js");
+test("buildProtectedZapOutTx enforces Jupiter price guard, program pin, and setup allowlist", async t => {
+  const {WSOL_MINT, buildProtectedZapOutTx} = await import("../dist/index.js");
   const {Keypair} = await import("@solana/web3.js");
   const signer = Keypair.generate();
   const owner = signer.publicKey;
@@ -234,11 +250,12 @@ test("buildProtectedZapOutTx enforces Pyth guard, Jupiter program pin, and setup
     data: "AA==",
   };
   t.mock.method(globalThis, "fetch", async (url) => {
-    if (url.includes("hermes")) {
-      const ids = [SOL_PYTH_FEED_ID, XSTOCK_POOLS[0].pythFeedId];
-      return Response.json({parsed: ids.map(id => ({id: id.slice(2), price: {
-        expo: 0, price: "100", conf: "0", publish_time: scenario === "stale" ? 1 : Math.floor(Date.now() / 1000)
-      }}))});
+    if (url.includes("/price/v3")) {
+      const updatedAt = new Date(scenario === "stale" ? 1000 : Date.now()).toISOString();
+      return Response.json({
+        [String(WSOL_MINT)]: {usdPrice: 100, blockId: 123},
+        [String(XSTOCK_POOLS[0].mint)]: {usdPrice: 100, blockId: 123, stockData: {id: "xstocks", price: 100, updatedAt}},
+      });
     }
     return Response.json({
       inputMint: String(XSTOCK_POOLS[0].mint),
@@ -267,7 +284,7 @@ test("buildProtectedZapOutTx enforces Pyth guard, Jupiter program pin, and setup
 });
 
 test("buildProtectedSolZapBundle auto-creates missing protocol ATAs and fetchScaledUiMultiplier fails closed", async t => {
-  const {ASSOCIATED_TOKEN_PROGRAM_ID, WSOL_MINT, SOL_PYTH_FEED_ID,
+  const {ASSOCIATED_TOKEN_PROGRAM_ID, WSOL_MINT,
          buildProtectedSolZapBundle, buildProtectedZapOutTx, fetchScaledUiMultiplier} =
     await import("../dist/index.js");
   const {Keypair} = await import("@solana/web3.js");
@@ -299,10 +316,12 @@ test("buildProtectedSolZapBundle auto-creates missing protocol ATAs and fetchSca
   const toJson = ix => ({programId: String(ix.programId), data: ix.data.toString("base64"),
     accounts: ix.keys.map(k => ({...k, pubkey: String(k.pubkey)}))});
   t.mock.method(globalThis, "fetch", async (url) => {
-    if (url.includes("hermes")) {
-      return Response.json({parsed: [SOL_PYTH_FEED_ID, XSTOCK_POOLS[0].pythFeedId].map(id => ({id: id.slice(2), price: {
-        expo: 0, price: "100", conf: "0", publish_time: Math.floor(Date.now() / 1000)
-      }}))});
+    if (url.includes("/price/v3")) {
+      const updatedAt = new Date().toISOString();
+      return Response.json({
+        [String(WSOL_MINT)]: {usdPrice: 100, blockId: 123},
+        [String(XSTOCK_POOLS[0].mint)]: {usdPrice: 100, blockId: 123, stockData: {id: "xstocks", price: 100, updatedAt}},
+      });
     }
     const q = new URL(url, "https://leanrwa.invalid").searchParams;
     const isOut = q.get("inputMint") === String(XSTOCK_POOLS[0].mint);

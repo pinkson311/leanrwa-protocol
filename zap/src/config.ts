@@ -37,6 +37,7 @@ export const JITO_TIP_ACCOUNTS: readonly PublicKey[] = [
 export const DEFAULT_JITO_BLOCK_ENGINE_URL =
   "https://mainnet.block-engine.jito.wtf/api/v1";
 export const DEFAULT_JUPITER_API_URL = "https://lite-api.jup.ag/swap/v1";
+export const DEFAULT_JUPITER_PRICE_URL = "https://api.jup.ag/price/v3";
 export const DEFAULT_PYTH_HERMES_URL = "https://hermes.pyth.network";
 
 export const SOL_PYTH_FEED_ID =
