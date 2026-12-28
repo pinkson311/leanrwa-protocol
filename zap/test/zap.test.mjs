@@ -166,7 +166,7 @@ test("v2 basket builds guarded v0 swaps, intermediate ATAs, deposits and Jito pa
   t.mock.method(globalThis, "fetch", async (url, init) => {
     if (url.includes("/price/v3")) {
       const updatedAt = new Date(scenario === "stale" ? 1000 : Date.now()).toISOString();
-      const body = {[String(WSOL_MINT)]: {usdPrice: 100, blockId: 123}};
+      const body = {[String(WSOL_MINT)]: {usdPrice: 100, liquidity: 500_000_000, blockId: 123}};
       for (const i of args.pools) {
         body[String(XSTOCK_POOLS[i].mint)] = {
           usdPrice: 100, blockId: 123, stockData: {id: "xstocks", price: 100, updatedAt},
@@ -253,7 +253,7 @@ test("buildProtectedZapOutTx enforces Jupiter price guard, program pin, and setu
     if (url.includes("/price/v3")) {
       const updatedAt = new Date(scenario === "stale" ? 1000 : Date.now()).toISOString();
       return Response.json({
-        [String(WSOL_MINT)]: {usdPrice: 100, blockId: 123},
+        [String(WSOL_MINT)]: {usdPrice: 100, liquidity: 500_000_000, blockId: 123},
         [String(XSTOCK_POOLS[0].mint)]: {usdPrice: 100, blockId: 123, stockData: {id: "xstocks", price: 100, updatedAt}},
       });
     }
@@ -319,7 +319,7 @@ test("buildProtectedSolZapBundle auto-creates missing protocol ATAs and fetchSca
     if (url.includes("/price/v3")) {
       const updatedAt = new Date().toISOString();
       return Response.json({
-        [String(WSOL_MINT)]: {usdPrice: 100, blockId: 123},
+        [String(WSOL_MINT)]: {usdPrice: 100, liquidity: 500_000_000, blockId: 123},
         [String(XSTOCK_POOLS[0].mint)]: {usdPrice: 100, blockId: 123, stockData: {id: "xstocks", price: 100, updatedAt}},
       });
     }
@@ -357,4 +357,149 @@ test("buildProtectedSolZapBundle auto-creates missing protocol ATAs and fetchSca
     wallet: owner, protocol, connection, pool: 0,
     stakedPrincipalRaw: 100_000_000n, expectedOutRaw: 100_000_001n, scaledMultiplier: 1.0,
   }), /expectedOutRaw/);
+});
+
+test("security hardening: allowlisted intermediate ATAs, oracle stockData.id/liquidity checks, and pythHermesUrl override", async t => {
+  const {
+    ALLOWED_INTERMEDIATE_MINTS,
+    ASSOCIATED_TOKEN_PROGRAM_ID,
+    SOL_PYTH_FEED_ID,
+    WSOL_MINT,
+    buildProtectedSolZapBundle,
+    buildProtectedZapOutTx,
+    createAtaIdempotentInstruction,
+    fetchJupiterPrices,
+  } = await import("../dist/index.js");
+  const {Keypair} = await import("@solana/web3.js");
+  const owner = Keypair.generate().publicKey;
+  const attacker = Keypair.generate().publicKey;
+  const junkMint = Keypair.generate().publicKey;
+  const usdc = ALLOWED_INTERMEDIATE_MINTS[0];
+  const wsol = PublicKey.findProgramAddressSync(
+    [owner.toBuffer(), TOKEN_PROGRAM_ID.toBuffer(), WSOL_MINT.toBuffer()],
+    ASSOCIATED_TOKEN_PROGRAM_ID)[0];
+  const usdcAta = PublicKey.findProgramAddressSync(
+    [owner.toBuffer(), usdc.tokenProgram.toBuffer(), usdc.mint.toBuffer()],
+    ASSOCIATED_TOKEN_PROGRAM_ID)[0];
+  const connection = {
+    getLatestBlockhash: async () => ({blockhash: String(PublicKey.default), lastValidBlockHeight: 20}),
+    getAccountInfo: async () => null,
+  };
+  const toJson = ix => ({programId: String(ix.programId), data: ix.data.toString("base64"),
+    accounts: ix.keys.map(k => ({...k, pubkey: String(k.pubkey)}))});
+  const transfer = SystemProgram.transfer({fromPubkey: owner, toPubkey: wsol, lamports: 1_000_000_000});
+
+  let mode = "usdc_ok";
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (url.includes("hermes.invalid")) {
+      const nowSec = Math.floor(Date.now() / 1000);
+      return Response.json({parsed: [SOL_PYTH_FEED_ID, XSTOCK_POOLS[0].pythFeedId].map(id => ({
+        id: id.slice(2), price: {expo: 0, price: "100", conf: "0", publish_time: nowSec},
+      }))});
+    }
+    if (url.includes("/price/v3")) {
+      const updatedAt = new Date().toISOString();
+      const solEntry = mode === "low_liq"
+        ? {usdPrice: 100, liquidity: 999_999, blockId: 123}
+        : {usdPrice: 100, liquidity: 500_000_000, blockId: 123};
+      const stockEntry = mode === "no_stock"
+        ? {usdPrice: 100, liquidity: 2_000_000, blockId: 123}
+        : mode === "bad_stock_id"
+          ? {usdPrice: 100, blockId: 123, stockData: {id: "other", price: 100, updatedAt}}
+          : {usdPrice: 100, blockId: 123, stockData: {id: "xstocks", price: 100, updatedAt}};
+      return Response.json({[String(WSOL_MINT)]: solEntry, [String(XSTOCK_POOLS[0].mint)]: stockEntry});
+    }
+    const q = new URL(url, "https://leanrwa.invalid").searchParams;
+    const isOut = q.get("inputMint") === String(XSTOCK_POOLS[0].mint);
+    let extraAta = createAtaIdempotentInstruction(owner, owner, usdc.mint, usdc.tokenProgram);
+    let routeMint = usdc.mint;
+    if (mode === "attacker_owner") {
+      extraAta = createAtaIdempotentInstruction(owner, attacker, usdc.mint, usdc.tokenProgram);
+    } else if (mode === "junk_in_route") {
+      routeMint = junkMint;
+      extraAta = createAtaIdempotentInstruction(owner, owner, junkMint, TOKEN_PROGRAM_ID);
+    } else if (mode === "wrong_prog") {
+      extraAta = createAtaIdempotentInstruction(owner, owner, usdc.mint, TOKEN_2022_PROGRAM_ID);
+    } else if (mode === "non_canonical") {
+      extraAta.keys[1].pubkey = attacker;
+    } else if (mode === "bad_ata_data") {
+      extraAta.data = Buffer.from([2]);
+    }
+    const routePlan = [
+      {swapInfo: {inputMint: q.get("inputMint"), outputMint: String(routeMint)}},
+      {swapInfo: {inputMint: String(routeMint), outputMint: q.get("outputMint")}},
+    ];
+    return Response.json({
+      inputMint: q.get("inputMint"), outputMint: q.get("outputMint"),
+      inAmount: q.get("amount"),
+      outAmount: isOut ? "1000000000" : "100000000",
+      otherAmountThreshold: isOut ? "996000000" : "99600000",
+      slippageBps: 40, routePlan,
+      setupInstructions: isOut ? [toJson(extraAta)] : [toJson(transfer), toJson(extraAta)],
+      swapInstruction: {programId: "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4",
+        accounts: [{pubkey: String(owner), isSigner: true, isWritable: true}], data: "AA=="},
+    });
+  });
+
+  // Valid USDC hop succeeds on both Zap In and Zap Out and emits CreateIdempotent (data=[1]).
+  const zapIn = await buildProtectedSolZapBundle({
+    wallet: owner, protocol, connection, totalSolLamports: 1_000_000_000n, pools: [0],
+    scaledMultipliers: {SPYx: 1},
+  });
+  const inUsdcIx = zapIn.transactions[0].message.compiledInstructions.find(i =>
+    zapIn.transactions[0].message.staticAccountKeys[i.programIdIndex].equals(ASSOCIATED_TOKEN_PROGRAM_ID) &&
+    zapIn.transactions[0].message.staticAccountKeys[i.accountKeyIndexes[1]].equals(usdcAta));
+  assert.ok(inUsdcIx);
+  assert.deepEqual([...inUsdcIx.data], [1]);
+
+  const zapOut = await buildProtectedZapOutTx({
+    wallet: owner, protocol, connection, pool: 0, stakedPrincipalRaw: 100_000_000n, scaledMultiplier: 1.0,
+  });
+  const outUsdcIx = zapOut.tx.message.compiledInstructions.find(i =>
+    zapOut.tx.message.staticAccountKeys[i.programIdIndex].equals(ASSOCIATED_TOKEN_PROGRAM_ID) &&
+    zapOut.tx.message.staticAccountKeys[i.accountKeyIndexes[1]].equals(usdcAta));
+  assert.ok(outUsdcIx);
+  assert.deepEqual([...outUsdcIx.data], [1]);
+
+  // Explicit pythHermesUrl override still works for both Zap In and Zap Out.
+  const pythIn = await buildProtectedSolZapBundle({
+    wallet: owner, protocol, connection, totalSolLamports: 1_000_000_000n, pools: [0],
+    scaledMultipliers: {SPYx: 1}, pythHermesUrl: "https://hermes.invalid",
+  });
+  assert.equal(pythIn.transactions.length, 1);
+  const pythOut = await buildProtectedZapOutTx({
+    wallet: owner, protocol, connection, pool: 0, stakedPrincipalRaw: 100_000_000n,
+    scaledMultiplier: 1.0, pythHermesUrl: "https://hermes.invalid",
+  });
+  assert.ok(pythOut.tx);
+
+  // Reject attacker owner, untrusted mint even if listed in routePlan, wrong token program, non-canonical PDA, bad ATA data.
+  for (const bad of ["attacker_owner", "junk_in_route", "wrong_prog", "non_canonical", "bad_ata_data"]) {
+    mode = bad;
+    await assert.rejects(buildProtectedSolZapBundle({
+      wallet: owner, protocol, connection, totalSolLamports: 1_000_000_000n, pools: [0],
+      scaledMultipliers: {SPYx: 1},
+    }), /Unsupported Jupiter setup/, bad);
+    await assert.rejects(buildProtectedZapOutTx({
+      wallet: owner, protocol, connection, pool: 0, stakedPrincipalRaw: 100_000_000n, scaledMultiplier: 1.0,
+    }), /Unsupported Jupiter setup/, bad);
+  }
+
+  // Oracle hardening: missing stockData, wrong stockData.id, illiquid SOL.
+  mode = "no_stock";
+  assert.equal((await fetchJupiterPrices([WSOL_MINT, XSTOCK_POOLS[0].mint])).get(XSTOCK_POOLS[0].mint.toBase58()), undefined);
+  await assert.rejects(buildProtectedSolZapBundle({
+    wallet: owner, protocol, connection, totalSolLamports: 1_000_000_000n, pools: [0],
+    scaledMultipliers: {SPYx: 1},
+  }), /Missing live reference equity price/);
+
+  mode = "bad_stock_id";
+  assert.equal((await fetchJupiterPrices([WSOL_MINT, XSTOCK_POOLS[0].mint])).get(XSTOCK_POOLS[0].mint.toBase58()), undefined);
+
+  mode = "low_liq";
+  assert.equal((await fetchJupiterPrices([WSOL_MINT, XSTOCK_POOLS[0].mint])).get(WSOL_MINT.toBase58()), undefined);
+  await assert.rejects(buildProtectedSolZapBundle({
+    wallet: owner, protocol, connection, totalSolLamports: 1_000_000_000n, pools: [0],
+    scaledMultipliers: {SPYx: 1},
+  }), /Missing live reference SOL\/USD price/);
 });

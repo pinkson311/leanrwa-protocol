@@ -40,6 +40,32 @@ export const DEFAULT_JUPITER_API_URL = "https://lite-api.jup.ag/swap/v1";
 export const DEFAULT_JUPITER_PRICE_URL = "https://api.jup.ag/price/v3";
 export const DEFAULT_PYTH_HERMES_URL = "https://hermes.pyth.network";
 
+/**
+ * Canonical Solana stablecoin intermediate hops allowed when Jupiter Swap v2
+ * builds user-owned ATA setup instructions for SOL <-> xStock routes.
+ */
+export const ALLOWED_INTERMEDIATE_MINTS: readonly {
+  readonly mint: PublicKey;
+  readonly tokenProgram: PublicKey;
+}[] = [
+  {
+    mint: new PublicKey("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"), // USDC
+    tokenProgram: TOKEN_PROGRAM_ID,
+  },
+  {
+    mint: new PublicKey("Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"), // USDT
+    tokenProgram: TOKEN_PROGRAM_ID,
+  },
+  {
+    mint: new PublicKey("USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA"), // USDS
+    tokenProgram: TOKEN_PROGRAM_ID,
+  },
+  {
+    mint: new PublicKey("2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH"), // USDG
+    tokenProgram: TOKEN_2022_PROGRAM_ID,
+  },
+];
+
 export const SOL_PYTH_FEED_ID =
   "0xef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d";
 

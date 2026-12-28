@@ -9,6 +9,7 @@ import {
   VersionedTransaction,
 } from "@solana/web3.js";
 import {
+  ALLOWED_INTERMEDIATE_MINTS,
   ASSOCIATED_TOKEN_PROGRAM_ID,
   DEFAULT_JITO_BLOCK_ENGINE_URL,
   DEFAULT_JUPITER_API_URL,
@@ -182,6 +183,7 @@ export function assertFairPriceDeviation(
 
 interface JupiterPriceV3Entry {
   usdPrice?: number;
+  liquidity?: number;
   blockId?: number;
   stockData?: {
     id?: string;
@@ -211,7 +213,13 @@ export async function fetchJupiterPrices(
     const stockUpdatedMs = entry.stockData?.updatedAt
       ? Date.parse(entry.stockData.updatedAt)
       : NaN;
-    if (Number.isFinite(stockPrice) && stockPrice > 0 && Number.isFinite(stockUpdatedMs)) {
+    if (
+      entry.stockData?.id === "xstocks" &&
+      Number.isFinite(stockPrice) &&
+      stockPrice > 0 &&
+      Number.isFinite(stockUpdatedMs) &&
+      stockUpdatedMs > 0
+    ) {
       out.set(mint, {
         priceUsd: stockPrice,
         stockPriceUsd: stockPrice,
@@ -221,7 +229,15 @@ export async function fetchJupiterPrices(
       continue;
     }
     const usdPrice = Number(entry.usdPrice);
-    if (Number.isFinite(usdPrice) && usdPrice > 0 && Number(entry.blockId) > 0) {
+    const liquidity = Number(entry.liquidity);
+    if (
+      mint === WSOL_MINT.toBase58() &&
+      Number.isFinite(usdPrice) &&
+      usdPrice > 0 &&
+      Number(entry.blockId) > 0 &&
+      Number.isFinite(liquidity) &&
+      liquidity >= 1_000_000
+    ) {
       out.set(mint, {
         priceUsd: usdPrice,
         publishTime: nowSec,
@@ -397,6 +413,15 @@ function assertFreshJupiterPrice(price: JupiterTokenPrice): void {
   }
 }
 
+function assertFreshPythPrice(price: PythPrice): void {
+  const age = Date.now() / 1000 - price.publishTime;
+  if (![price.priceUsd, price.confUsd, age].every(Number.isFinite)
+      || price.priceUsd <= 0 || age < -5 || age > 60
+      || price.confUsd < 0 || price.confUsd > price.priceUsd * 0.01) {
+    throw new Error("Stale or uncertain Pyth price. Try during market hours.");
+  }
+}
+
 function collectRouteMints(
   quote: JupiterQuoteResponse,
   extraMints: readonly PublicKey[]
@@ -412,30 +437,38 @@ function collectRouteMints(
 function validateUserAtaSetup(
   ix: TransactionInstruction,
   wallet: PublicKey,
-  allowedMints: ReadonlySet<string>
-): { mint: PublicKey; tokenProgram: PublicKey } | null {
+  targetXstockMint: PublicKey,
+  routeMints: ReadonlySet<string>
+): { ata: PublicKey; mint: PublicKey; tokenProgram: PublicKey } | null {
   if (
     !ix.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID) ||
     ix.keys.length !== 6 ||
     !ix.keys[0]?.pubkey.equals(wallet) ||
     !ix.keys[2]?.pubkey.equals(wallet) ||
-    !ix.keys[4]?.pubkey.equals(SystemProgram.programId)
+    !ix.keys[4]?.pubkey.equals(SystemProgram.programId) ||
+    !(ix.data.length === 0 || (ix.data.length === 1 && ix.data[0] === 1))
   ) {
     return null;
   }
+  const mint = ix.keys[3]?.pubkey;
   const tokenProgram = ix.keys[5]?.pubkey;
-  if (!tokenProgram || (!tokenProgram.equals(TOKEN_PROGRAM_ID) && !tokenProgram.equals(TOKEN_2022_PROGRAM_ID))) {
+  if (!mint || !tokenProgram || !routeMints.has(mint.toBase58())) {
     return null;
   }
-  const mint = ix.keys[3]?.pubkey;
-  if (!mint || !allowedMints.has(mint.toBase58())) {
+  const trustedPair =
+    (mint.equals(WSOL_MINT) && tokenProgram.equals(TOKEN_PROGRAM_ID)) ||
+    (mint.equals(targetXstockMint) && tokenProgram.equals(TOKEN_2022_PROGRAM_ID)) ||
+    ALLOWED_INTERMEDIATE_MINTS.some(
+      (item) => mint.equals(item.mint) && tokenProgram.equals(item.tokenProgram)
+    );
+  if (!trustedPair) {
     return null;
   }
   const expectedAta = deriveAta(wallet, mint, tokenProgram);
   if (!ix.keys[1]?.pubkey.equals(expectedAta)) {
     return null;
   }
-  return { mint, tokenProgram };
+  return { ata: expectedAta, mint, tokenProgram };
 }
 
 /**
@@ -464,22 +497,34 @@ export async function buildProtectedSolZapBundle(
 
   const splits = splitSolLamports(opts.totalSolLamports, opts.pools);
 
-  // 1. Fetch live Jupiter Price v3 quotes for SOL + every target xStock equity.
-  const priceMap = await fetchJupiterPrices(
-    [WSOL_MINT, ...splits.map((s) => s.pool.mint)],
-    jupiterPriceUrl
-  );
-  const solPrice = priceMap.get(WSOL_MINT.toBase58());
-  if (!solPrice || solPrice.priceUsd <= 0) {
-    throw new Error("Missing live Jupiter SOL/USD price");
+  // 1. Fetch live reference prices (Jupiter Price v3 stockData by default; explicit Pyth Hermes optional).
+  const pythMap = opts.pythHermesUrl
+    ? await fetchPythPrices(
+        [SOL_PYTH_FEED_ID, ...splits.map((s) => s.pool.pythFeedId)],
+        opts.pythHermesUrl
+      )
+    : null;
+  const priceMap = pythMap
+    ? null
+    : await fetchJupiterPrices(
+        [WSOL_MINT, ...splits.map((s) => s.pool.mint)],
+        jupiterPriceUrl
+      );
+  const solPyth = pythMap?.get(SOL_PYTH_FEED_ID.toLowerCase());
+  const solJup = priceMap?.get(WSOL_MINT.toBase58());
+  const solPriceUsd = pythMap ? solPyth?.priceUsd : solJup?.priceUsd;
+  if (!solPriceUsd || solPriceUsd <= 0) {
+    throw new Error("Missing live reference SOL/USD price");
   }
 
   // 2. Fetch Jupiter quotes & enforce reference equity fair-value price guard per leg.
   const legQuotes: ZapLegQuote[] = [];
   for (const { pool, lamports } of splits) {
-    const eqPrice = priceMap.get(pool.mint.toBase58());
-    if (!eqPrice || !eqPrice.stockPriceUsd || eqPrice.stockPriceUsd <= 0) {
-      throw new Error(`Missing live Jupiter equity reference price for ${pool.symbol}`);
+    const eqPyth = pythMap?.get(pool.pythFeedId.toLowerCase());
+    const eqJup = priceMap?.get(pool.mint.toBase58());
+    const eqPriceUsd = pythMap ? eqPyth?.priceUsd : eqJup?.stockPriceUsd;
+    if (!eqPriceUsd || eqPriceUsd <= 0) {
+      throw new Error(`Missing live reference equity price for ${pool.symbol}`);
     }
     const query = new URLSearchParams({
       inputMint: WSOL_MINT.toBase58(), outputMint: pool.mint.toBase58(),
@@ -508,16 +553,20 @@ export async function buildProtectedSolZapBundle(
         || !quote.routePlan?.length || BigInt(quote.otherAmountThreshold) > BigInt(quote.outAmount)
         || BigInt(quote.otherAmountThreshold) < BigInt(quote.outAmount)*BigInt(10_000-slippageBps)/10_000n)
       throw new Error("Jupiter quote does not match the requested swap");
-    for (const price of [solPrice, eqPrice]) {
-      assertFreshJupiterPrice(price);
+    if (pythMap) {
+      assertFreshPythPrice(solPyth!);
+      assertFreshPythPrice(eqPyth!);
+    } else {
+      assertFreshJupiterPrice(solJup!);
+      assertFreshJupiterPrice(eqJup!);
     }
     const mult =
       opts.scaledMultipliers?.[pool.symbol] ??
       (await fetchScaledUiMultiplier(opts.connection, pool.mint));
     if (!Number.isFinite(mult) || mult <= 0) throw new Error("Invalid scaled UI multiplier");
-    const solUsdValue = (Number(lamports) / 1e9) * solPrice.priceUsd;
+    const solUsdValue = (Number(lamports) / 1e9) * solPriceUsd;
     const expectedRawFloat =
-      (solUsdValue / (eqPrice.stockPriceUsd * mult)) * 10 ** XSTOCK_DECIMALS;
+      (solUsdValue / (eqPriceUsd * mult)) * 10 ** XSTOCK_DECIMALS;
     const expectedFairOutRaw = BigInt(Math.floor(expectedRawFloat));
     const quotedOutRaw = BigInt(quote.outAmount);
     const minOutRaw = BigInt(quote.otherAmountThreshold);
@@ -580,7 +629,7 @@ export async function buildProtectedSolZapBundle(
     }
     const wsol = deriveAta(opts.wallet, WSOL_MINT, TOKEN_PROGRAM_ID);
     const routeMints = collectRouteMints(leg.quote, [WSOL_MINT, leg.pool.mint]);
-    const addedUserAtas = new Set<string>([leg.pool.mint.toBase58()]);
+    const addedUserAtas = new Set<string>([pdas.userXstockAta.toBase58()]);
     let wrapped = 0n;
     for (const setup of swapRes.setupInstructions ?? []) {
       const ix = deserializeIx(setup);
@@ -592,11 +641,11 @@ export async function buildProtectedSolZapBundle(
                  ix.data[0] === 17 && ix.keys[0]?.pubkey.equals(wsol)) {
         // SyncNative
       } else {
-        const ata = validateUserAtaSetup(ix, opts.wallet, routeMints);
+        const ata = validateUserAtaSetup(ix, opts.wallet, leg.pool.mint, routeMints);
         if (!ata) throw new Error("Unsupported Jupiter setup");
-        const mintKey = ata.mint.toBase58();
-        if (!addedUserAtas.has(mintKey)) {
-          addedUserAtas.add(mintKey);
+        const ataKey = ata.ata.toBase58();
+        if (!addedUserAtas.has(ataKey)) {
+          addedUserAtas.add(ataKey);
           instructions.push(createAtaIdempotentInstruction(opts.wallet, opts.wallet, ata.mint, ata.tokenProgram));
         }
         continue;
@@ -687,15 +736,32 @@ export async function buildProtectedZapOutTx(opts: {
   const jupiterPriceUrl = opts.jupiterPriceUrl ?? DEFAULT_JUPITER_PRICE_URL;
   const buildUrl = opts.jupiterBuildUrl ?? "/api/jupiter/build";
 
-  // 1. Validate live Jupiter reference fair value before trusting any swap route.
-  const priceMap = await fetchJupiterPrices([WSOL_MINT, poolCfg.mint], jupiterPriceUrl);
-  const solPrice = priceMap.get(WSOL_MINT.toBase58());
-  const eqPrice = priceMap.get(poolCfg.mint.toBase58());
-  if (!solPrice || solPrice.priceUsd <= 0 || !eqPrice || !eqPrice.stockPriceUsd || eqPrice.stockPriceUsd <= 0) {
-    throw new Error(`Missing live Jupiter reference price for SOL or ${poolCfg.symbol}`);
+  // 1. Validate live reference fair value (Jupiter Price v3 stockData by default; explicit Pyth Hermes optional).
+  let solPriceUsd: number | undefined;
+  let eqPriceUsd: number | undefined;
+  if (opts.pythHermesUrl) {
+    const pythMap = await fetchPythPrices([SOL_PYTH_FEED_ID, poolCfg.pythFeedId], opts.pythHermesUrl);
+    const solPyth = pythMap.get(SOL_PYTH_FEED_ID.toLowerCase());
+    const eqPyth = pythMap.get(poolCfg.pythFeedId.toLowerCase());
+    if (!solPyth || solPyth.priceUsd <= 0 || !eqPyth || eqPyth.priceUsd <= 0) {
+      throw new Error(`Missing live Pyth reference price for SOL or ${poolCfg.symbol}`);
+    }
+    assertFreshPythPrice(solPyth);
+    assertFreshPythPrice(eqPyth);
+    solPriceUsd = solPyth.priceUsd;
+    eqPriceUsd = eqPyth.priceUsd;
+  } else {
+    const priceMap = await fetchJupiterPrices([WSOL_MINT, poolCfg.mint], jupiterPriceUrl);
+    const solPrice = priceMap.get(WSOL_MINT.toBase58());
+    const eqPrice = priceMap.get(poolCfg.mint.toBase58());
+    if (!solPrice || solPrice.priceUsd <= 0 || !eqPrice || !eqPrice.stockPriceUsd || eqPrice.stockPriceUsd <= 0) {
+      throw new Error(`Missing live Jupiter reference price for SOL or ${poolCfg.symbol}`);
+    }
+    assertFreshJupiterPrice(solPrice);
+    assertFreshJupiterPrice(eqPrice);
+    solPriceUsd = solPrice.priceUsd;
+    eqPriceUsd = eqPrice.stockPriceUsd;
   }
-  assertFreshJupiterPrice(solPrice);
-  assertFreshJupiterPrice(eqPrice);
   const mult = opts.scaledMultiplier ?? (await fetchScaledUiMultiplier(opts.connection, poolCfg.mint));
   if (!Number.isFinite(mult) || mult <= 0) throw new Error("Invalid scaled UI multiplier");
 
@@ -739,7 +805,7 @@ export async function buildProtectedZapOutTx(opts: {
     throw new Error("Jupiter quote does not match the requested swap");
   }
   const expectedFairOutLamports = BigInt(
-    Math.floor(((Number(swapAmountRaw) / 10 ** XSTOCK_DECIMALS) * eqPrice.stockPriceUsd * mult / solPrice.priceUsd) * 1e9)
+    Math.floor(((Number(swapAmountRaw) / 10 ** XSTOCK_DECIMALS) * eqPriceUsd * mult / solPriceUsd) * 1e9)
   );
   assertFairPriceDeviation(BigInt(quote.otherAmountThreshold), expectedFairOutLamports, maxDeviationBps);
   assertFairPriceDeviation(BigInt(quote.outAmount), expectedFairOutLamports, maxDeviationBps);
@@ -752,6 +818,7 @@ export async function buildProtectedZapOutTx(opts: {
     swapRes.addressLookupTableAddresses ?? []
   );
   const wsol = deriveAta(opts.wallet, WSOL_MINT, TOKEN_PROGRAM_ID);
+  const pdas = deriveFarmPdas(opts.protocol, poolCfg.poolId, opts.wallet);
   const routeMints = collectRouteMints(quote, [WSOL_MINT, poolCfg.mint]);
 
   // 3. Build guarded transaction: ignore untrusted computeBudgetInstructions & allowlist setup/cleanup.
@@ -761,16 +828,16 @@ export async function buildProtectedZapOutTx(opts: {
     createAtaIdempotentInstruction(opts.wallet, opts.wallet, poolCfg.mint, TOKEN_2022_PROGRAM_ID),
     buildWithdrawInstruction(opts.protocol, opts.wallet, poolCfg.poolId),
   ];
-  const addedUserAtas = new Set<string>([poolCfg.mint.toBase58()]);
+  const addedUserAtas = new Set<string>([pdas.userXstockAta.toBase58()]);
   for (const setup of swapRes.setupInstructions ?? []) {
     const ix = deserializeIx(setup);
-    const ata = validateUserAtaSetup(ix, opts.wallet, routeMints);
+    const ata = validateUserAtaSetup(ix, opts.wallet, poolCfg.mint, routeMints);
     if (!ata) {
       throw new Error("Unsupported Jupiter setup");
     }
-    const mintKey = ata.mint.toBase58();
-    if (!addedUserAtas.has(mintKey)) {
-      addedUserAtas.add(mintKey);
+    const ataKey = ata.ata.toBase58();
+    if (!addedUserAtas.has(ataKey)) {
+      addedUserAtas.add(ataKey);
       instructions.push(createAtaIdempotentInstruction(opts.wallet, opts.wallet, ata.mint, ata.tokenProgram));
     }
   }
