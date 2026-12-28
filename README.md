@@ -112,6 +112,40 @@ All 8 whitelisted pools use canonical Token-2022 ATAs with `8` decimals and live
 
 ---
 
+## Mainnet Release &amp; Independent Verification
+
+Both mainnet programs are permanently frozen (`upgrade_authority = None`, `zero_pad = 0 B`). Public bindings, derived PDAs, compiler hashes, and source pins are committed in [`config/mainnet.json`](config/mainnet.json), [`config/accounts.json`](config/accounts.json), and [`config/build.json`](config/build.json).
+
+| Role | On-chain Address | ProgramData | ELF Bytes | SHA-256 (`ProgramData[45..]`) | Deploy TX |
+| --- | --- | --- | ---: | --- | --- |
+| **Router (`market.so`)** | `5vsEH6KAoQGun8czfsf1zbJ8eseqFA3tLMxXry1c1VZ3` | `cYHQR9UfFnu7HxMURHZ8Q7PeqdS55F7QC1GZqP5rT6N` | `301,048` | `da6064e4612600b18f3d87799907e9ac60e2b79a4e45e4907d732c435d74b01e` | `3UR7LGbj2c8rMwzFKAsR6HZMDUUkkc4jGBcgTUYGuFDHWUA2B7DKn2fPmJvigyqNr5Wnna1qeFEC8sG8qNgHefZ2` |
+| **Observer (`observer.so`)** | `48uY62U55Xztip8ATK1Nr2iJsYGerHYGQuh5J3fxcHCe` | `43FzJN6dSBmkrKYgTJbJJmVaiovRT2LptBrJTaqJVnPW` | `88,384` | `c92c16ecac68f24c097ad71988130c244a1dda589115040717896f1d941c94d1` | `5UH92dk2Sxa3BFfPB4axzXoQeLmp4mcXdY1jU4Htgd7rL3XQ7hn3N5eL93FUGaPuSVwysArp3g7YKDEaEmWbcsN4` |
+
+- **`$LRWA` Mint:** `ZyiVERkaDkcs9x2puDE3pB4qhFd4tKHHLJaiz2ALRWA` (`6` decimals, `1,000,000` fixed cap, `FreezeAuthority = None`, metadata `BkXwLKQCKaBExsvDPRJX2UiATpQ6SsYugbNhKXgdZMhy`, `isMutable = false`).
+- **Lean Launch Instant DAMM v2 Sale:** [`8z5c5DpMmV8QJCH75LHUsAgqhcJTzw94effm3RmsbRkM`](https://leanclient.app/presales/8z5c5DpMmV8QJCH75LHUsAgqhcJTzw94effm3RmsbRkM) (announce TX `2Y4s8icV3Zwfn3A6H8Nw11Z2crBLF7muVz9nFMNweEMQHPNukeuj5rEmkStwZV3UGXzEBaxMkUS7qYfMaQoZRrQp`).
+
+Deployed binaries were built deterministically via `scripts/build_mainnet.sh` on `darwin-arm64` using Solana `platform-tools v1.57` (exact compiler hashes recorded in [`config/build.json`](config/build.json)):
+
+```sh
+# 1. Reproduce stripped ELFs (add --online if crates are not cached locally)
+bash scripts/build_mainnet.sh --online
+shasum -a 256 .devnet/mainnet/market.so .devnet/mainnet/observer.so
+
+# 2. Verify live on-chain ProgramData[45..] matches byte-for-byte
+solana program dump 5vsEH6KAoQGun8czfsf1zbJ8eseqFA3tLMxXry1c1VZ3 /tmp/onchain-market.so
+solana program dump 48uY62U55Xztip8ATK1Nr2iJsYGerHYGQuh5J3fxcHCe /tmp/onchain-observer.so
+cmp .devnet/mainnet/market.so /tmp/onchain-market.so
+cmp .devnet/mainnet/observer.so /tmp/onchain-observer.so
+
+# 3. Replay all 5 Lean 4 proofs & verify the 77 sBPF words of Barn::split_and_credit_fee
+python3 proofs/replay.py ~/.elan/toolchains/leanprover--lean4---v4.36.0/bin/lean farm observer rates router barn
+python3 proofs/barn/verify_elf.py .devnet/mainnet/market.so
+```
+
+On Linux, [`programs/release/build_sbf.py`](programs/release/build_sbf.py) (`python3 programs/release/build_sbf.py mainnet --published`) uses the same locked Cargo recipe and pins Linux `platform-tools v1.57` hashes directly.
+
+---
+
 ## Build and test
 
 See [test commands and release checks](docs/testing.md) and the [Lean models](proofs/README.md). Mainnet builds (`scripts/build_mainnet.sh`) hardcode the 8 Backed xStocks mints and pin crate metadata for path-independent reproducibility. Note: all 8 Backed xStocks Token-2022 mints retain live issuer controls (`PermanentDelegate`, `TransferHook` authority, `FreezeAuthority`, `PausableConfig`), and Meteora DAMM v2 remains upgradeable. Formal Lean 4 proofs cover the 5 abstract mathematical models, Barn v3 ABI/fixed-width arithmetic, and the exact 77 sBPF instructions of `Barn::split_and_credit_fee`; remaining Rust/CPI/account checks are verified via unit, LiteSVM, and integration tests.
