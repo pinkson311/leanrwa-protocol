@@ -17,6 +17,7 @@ python3 -m venv .venv
 cargo test --locked --manifest-path programs/farm/Cargo.toml --features local-fixture,integrated
 cargo test --locked --manifest-path programs/treasury/Cargo.toml --features local-fixture,integrated,damm-v2
 cargo test --locked --manifest-path programs/observation/Cargo.toml --features damm-v2
+cargo test --offline --locked --manifest-path programs/community-lp/Cargo.toml
 python3 proofs/replay.py ~/.elan/toolchains/leanprover--lean4---v4.36.0/bin/lean farm observer rates router barn lp_fees
 (cd zap && npm ci && npm test)
 ```

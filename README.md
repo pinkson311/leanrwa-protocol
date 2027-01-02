@@ -120,11 +120,20 @@ Both mainnet programs are permanently frozen (`upgrade_authority = None`, `zero_
 | --- | --- | --- | ---: | --- | --- |
 | **Router (`market.so`)** | `5vsEH6KAoQGun8czfsf1zbJ8eseqFA3tLMxXry1c1VZ3` | `cYHQR9UfFnu7HxMURHZ8Q7PeqdS55F7QC1GZqP5rT6N` | `301,048` | `da6064e4612600b18f3d87799907e9ac60e2b79a4e45e4907d732c435d74b01e` | `3UR7LGbj2c8rMwzFKAsR6HZMDUUkkc4jGBcgTUYGuFDHWUA2B7DKn2fPmJvigyqNr5Wnna1qeFEC8sG8qNgHefZ2` |
 | **Observer (`observer.so`)** | `48uY62U55Xztip8ATK1Nr2iJsYGerHYGQuh5J3fxcHCe` | `43FzJN6dSBmkrKYgTJbJJmVaiovRT2LptBrJTaqJVnPW` | `88,384` | `c92c16ecac68f24c097ad71988130c244a1dda589115040717896f1d941c94d1` | `5UH92dk2Sxa3BFfPB4axzXoQeLmp4mcXdY1jU4Htgd7rL3XQ7hn3N5eL93FUGaPuSVwysArp3g7YKDEaEmWbcsN4` |
+| **Community LP (`leanrwa_community_lp.so`)** | `C9UQm9xpLq6QcNbXKdw3CseVBiv8WAgsS1U2vRLwz4Y` | `6qWyBkHUMYNXbKHPGmsMzxVnjWdFhzPDy7Ly6fn1eRUg` | `211,712` | `4d016eddbbdceacef5660bd4a8d4c94c540312ca9da841a861308dbaacf03e37` | `zyUtwpFZatP82PgKyPCxqLE9JypJyauib4LXMoQTh2gYGwg44FBZSG5PwfFGkZ1U3NFvwqJ8xJy4K7ujJfMnN4Y` |
 
 - **`$LRWA` Mint:** `ZyiVERkaDkcs9x2puDE3pB4qhFd4tKHHLJaiz2ALRWA` (`6` decimals, `1,000,000` fixed cap, `FreezeAuthority = None`, metadata `BkXwLKQCKaBExsvDPRJX2UiATpQ6SsYugbNhKXgdZMhy`, `isMutable = false`).
 - **Lean Launch Instant DAMM v2 Sale:** [`8z5c5DpMmV8QJCH75LHUsAgqhcJTzw94effm3RmsbRkM`](https://leanclient.app/presales/8z5c5DpMmV8QJCH75LHUsAgqhcJTzw94effm3RmsbRkM) (announce TX `2Y4s8icV3Zwfn3A6H8Nw11Z2crBLF7muVz9nFMNweEMQHPNukeuj5rEmkStwZV3UGXzEBaxMkUS7qYfMaQoZRrQp`).
 
-Deployed binaries were built deterministically via `scripts/build_mainnet.sh` on `darwin-arm64` using Solana `platform-tools v1.57` (exact compiler hashes recorded in [`config/build.json`](config/build.json)):
+- **Pool #2 Hybrid Permanent Community LP:** `4STB1iey5u2fbjKQ43zpt6yLoxKXQnsbxd6Q3PZvHpQT` (fixed 2% static OnlyB Meteora DAMM v2 config `HQ6vW45Kug23h2A4LkyUqB4UFfGx4LqY1uZLLfQemEjU`; permanently locked Protocol Vault `4sqbza3eUkToomZFruoe3CK6M1xMWMhUW1W8XYM5GqGa`, OtterSec build upgrade TX `VyiwASx13osptmC5AKQv6dwNh5L7hoTPN4jMZJ8j9swkMSQSxPRU6Jg3wMGvRGB5Tz2EqSeYhWsNTfx67UMgJLX`, init TX `2bVg2oZPoeVzWyjZu2uN7BW8kqpyA5DwWp5hgyrhkew5DNe9X3gyCdZdaMdzJ3dvaUnAj7NdSQNWXUEXBKLUwUSL`; record in [`config/community-lp.json`](config/community-lp.json); OtterSec status at `https://verify.osec.io/status/C9UQm9xpLq6QcNbXKdw3CseVBiv8WAgsS1U2vRLwz4Y`).
+
+Community LP (`C9UQm9xpLq6QcNbXKdw3CseVBiv8WAgsS1U2vRLwz4Y`) is built reproducibly via OtterSec Verified Build (`solana-verify 0.6.2`, Solana `4.4.2`, `--arch v3`):
+
+```sh
+solana-verify build --mount-path programs/community-lp --library-name leanrwa_community_lp --arch v3
+```
+
+Router and Observer were built deterministically via `scripts/build_mainnet.sh` on `darwin-arm64` using Solana `platform-tools v1.57` (exact compiler hashes recorded in [`config/build.json`](config/build.json)):
 
 ```sh
 # 1. Reproduce stripped ELFs (add --online if crates are not cached locally)
@@ -148,6 +157,6 @@ On Linux, [`programs/release/build_sbf.py`](programs/release/build_sbf.py) (`pyt
 
 ## Build and test
 
-See [test commands and release checks](docs/testing.md) and the [Lean models](proofs/README.md). Mainnet builds (`scripts/build_mainnet.sh`) hardcode the 8 Backed xStocks mints and pin crate metadata for path-independent reproducibility. Note: all 8 Backed xStocks Token-2022 mints retain live issuer controls (`PermanentDelegate`, `TransferHook` authority, `FreezeAuthority`, `PausableConfig`), and Meteora DAMM v2 remains upgradeable. Formal Lean 4 proofs cover the 6 abstract mathematical models, Barn v3 ABI/fixed-width arithmetic, and the exact 77 sBPF instructions of `Barn::split_and_credit_fee`; remaining Rust/CPI/account checks are verified via unit, LiteSVM, and integration tests.
+See [test commands and release checks](docs/testing.md) and the [Lean models](proofs/README.md). Mainnet builds (`scripts/build_mainnet.sh`) hardcode the 8 Backed xStocks mints and pin crate metadata for path-independent reproducibility. Note: all 8 Backed xStocks Token-2022 mints retain live issuer controls (`PermanentDelegate`, `TransferHook` authority, `FreezeAuthority`, `PausableConfig`), and Meteora DAMM v2 remains upgradeable. Formal Lean 4 proofs cover the 7 abstract mathematical models (6 under `proofs/` plus `programs/community-lp/proofs/`), Barn v3 ABI/fixed-width arithmetic, and the exact 77 sBPF instructions of `Barn::split_and_credit_fee`; remaining Rust/CPI/account checks are verified via unit, LiteSVM, and integration tests.
 
 [MIT License](LICENSE)

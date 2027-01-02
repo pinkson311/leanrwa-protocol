@@ -1,0 +1,34 @@
+{
+  "cluster": "mainnet-beta",
+  "program": "C9UQm9xpLq6QcNbXKdw3CseVBiv8WAgsS1U2vRLwz4Y",
+  "program_data": "6qWyBkHUMYNXbKHPGmsMzxVnjWdFhzPDy7Ly6fn1eRUg",
+  "vault": "4sqbza3eUkToomZFruoe3CK6M1xMWMhUW1W8XYM5GqGa",
+  "vault_pos": "24RD6u8qkLtYLrV3dCR1WU5rEicfBM7mA9MitTmNAwUV",
+  "pool": "4STB1iey5u2fbjKQ43zpt6yLoxKXQnsbxd6Q3PZvHpQT",
+  "rx": "Gae5ENuXybQEDitJbDkWdAqYzZX7ogTKpU7TLerrgQDc",
+  "ry": "56AknCT1nquxHMYDUNVkCNRBnYzjDwLgPJjTEZG7uCSa",
+  "cfg": "HQ6vW45Kug23h2A4LkyUqB4UFfGx4LqY1uZLLfQemEjU",
+  "fee_wallet": "5PijEukeCgW5pbg6rp3K9T8V8tJkebgwnAcfUud77Cdm",
+  "elf_bytes": 211712,
+  "elf_sha256": "4d016eddbbdceacef5660bd4a8d4c94c540312ca9da841a861308dbaacf03e37",
+  "osec_executable_hash": "7405643ff5032712ea4c6e26b7e03423110788ca4d7d4a431f93ac0e24b8ae01",
+  "build": {
+    "tool": "solana-verify 0.6.2",
+    "base_image": "solanafoundation/solana-verifiable-build@sha256:06efdbb110abe38f76b89e0a41ed0605884f854396ae8fafce5ec85cd7603996",
+    "solana_version": "4.4.2",
+    "mount_path": "programs/community-lp",
+    "library_name": "leanrwa_community_lp",
+    "arch": "v3"
+  },
+  "onchain": {
+    "deploy_tx": "zyUtwpFZatP82PgKyPCxqLE9JypJyauib4LXMoQTh2gYGwg44FBZSG5PwfFGkZ1U3NFvwqJ8xJy4K7ujJfMnN4Y",
+    "upgrade_tx": "VyiwASx13osptmC5AKQv6dwNh5L7hoTPN4jMZJ8j9swkMSQSxPRU6Jg3wMGvRGB5Tz2EqSeYhWsNTfx67UMgJLX",
+    "init_tx": "2bVg2oZPoeVzWyjZu2uN7BW8kqpyA5DwWp5hgyrhkew5DNe9X3gyCdZdaMdzJ3dvaUnAj7NdSQNWXUEXBKLUwUSL"
+  },
+  "source_sha256": {
+    "programs/community-lp/Cargo.toml": "d2ae98c2fda0bf04965d2bd2b69e2002309bd1104c864eaabd88d8459b3c9373",
+    "programs/community-lp/Cargo.lock": "40f50529026971727ae9e0236999936f0135f195c636e74306a1ccabcd4ba8d8",
+    "programs/community-lp/src/lib.rs": "b6d6e7780f2579fb86a380c64b2b1b660749bf073f1ad90e3369d08c35f4ccd5",
+    "programs/community-lp/src/math.rs": "b87fbd5bbdc8556b8a2b6ec816ef7fa7e715714d6b0c00929ad0ba6ad5805265"
+  }
+}
