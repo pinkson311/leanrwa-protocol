@@ -137,8 +137,8 @@ solana program dump 48uY62U55Xztip8ATK1Nr2iJsYGerHYGQuh5J3fxcHCe /tmp/onchain-ob
 cmp .devnet/mainnet/market.so /tmp/onchain-market.so
 cmp .devnet/mainnet/observer.so /tmp/onchain-observer.so
 
-# 3. Replay all 5 Lean 4 proofs & verify the 77 sBPF words of Barn::split_and_credit_fee
-python3 proofs/replay.py ~/.elan/toolchains/leanprover--lean4---v4.36.0/bin/lean farm observer rates router barn
+# 3. Replay all 6 Lean 4 models & verify the 77 sBPF words of Barn::split_and_credit_fee
+python3 proofs/replay.py ~/.elan/toolchains/leanprover--lean4---v4.36.0/bin/lean farm observer rates router barn lp_fees
 python3 proofs/barn/verify_elf.py .devnet/mainnet/market.so
 ```
 
@@ -148,6 +148,6 @@ On Linux, [`programs/release/build_sbf.py`](programs/release/build_sbf.py) (`pyt
 
 ## Build and test
 
-See [test commands and release checks](docs/testing.md) and the [Lean models](proofs/README.md). Mainnet builds (`scripts/build_mainnet.sh`) hardcode the 8 Backed xStocks mints and pin crate metadata for path-independent reproducibility. Note: all 8 Backed xStocks Token-2022 mints retain live issuer controls (`PermanentDelegate`, `TransferHook` authority, `FreezeAuthority`, `PausableConfig`), and Meteora DAMM v2 remains upgradeable. Formal Lean 4 proofs cover the 5 abstract mathematical models, Barn v3 ABI/fixed-width arithmetic, and the exact 77 sBPF instructions of `Barn::split_and_credit_fee`; remaining Rust/CPI/account checks are verified via unit, LiteSVM, and integration tests.
+See [test commands and release checks](docs/testing.md) and the [Lean models](proofs/README.md). Mainnet builds (`scripts/build_mainnet.sh`) hardcode the 8 Backed xStocks mints and pin crate metadata for path-independent reproducibility. Note: all 8 Backed xStocks Token-2022 mints retain live issuer controls (`PermanentDelegate`, `TransferHook` authority, `FreezeAuthority`, `PausableConfig`), and Meteora DAMM v2 remains upgradeable. Formal Lean 4 proofs cover the 6 abstract mathematical models, Barn v3 ABI/fixed-width arithmetic, and the exact 77 sBPF instructions of `Barn::split_and_credit_fee`; remaining Rust/CPI/account checks are verified via unit, LiteSVM, and integration tests.
 
 [MIT License](LICENSE)

@@ -69,7 +69,7 @@ def run(compiler, claim):
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("lean", type=Path)
-    parser.add_argument("claims", nargs="+", choices=("observer","router","farm","rates","barn"))
+    parser.add_argument("claims", nargs="+", choices=("observer","router","farm","rates","barn","lp_fees"))
     args=parser.parse_args()
     for name in args.claims:
         run(args.lean.resolve(strict=True),name)

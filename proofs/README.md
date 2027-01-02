@@ -1,6 +1,6 @@
 # Lean 4 Formal Proofs (`Lean 4.36.0`)
 
-Five standalone mathematical model specifications and machine-checked **zero-`sorry`** proofs verified under `Lean 4.36.0` (`-DwarningAsError=true`, standard axioms `propext`, `Classical.choice`, `Quot.sound` only):
+Six standalone mathematical model specifications and machine-checked **zero-`sorry`** proofs verified under `Lean 4.36.0` (`-DwarningAsError=true`, standard axioms `propext`, `Classical.choice`, `Quot.sound` only):
 
 | Claim | Directory | Verified Properties |
 | --- | --- | --- |
@@ -9,6 +9,7 @@ Five standalone mathematical model specifications and machine-checked **zero-`so
 | **Price Observer** | [`proofs/observer/`](observer/README.md) | Equal-weight 60s bucket 15-minute lower median, `±20%` per-sample clamp, 24h warmup floating baseline, 12-row confirmed ATH (`ATHREF03` / `DAMMOBS2`) |
 | **Liquidity Adjustment Rates** | [`proofs/rates/`](rates/README.md) | Breakout expansion, band expansion, burn priority (`≥ 10%` drawdown), confirmed ATH ratchet (`≥ 15%`) |
 | **Router &amp; Treasury Accounting** | [`proofs/router/`](router/README.md) | Settlement accounting, spot-divergence revert, working LP bounds, buyback budget conservation |
+| **LP Fee Claims** | [`proofs/lp_fees/`](lp_fees/README.md) | Tag 7 endpoint checks for price, pool and per-position liquidity, plus per-asset conservation across consecutive claims. Covers the numeric model only. |
 
 For `barn`, `replay.py` additionally checks `Abi.target`, `Fixed.target`, and `FeeCode.target`, and [`proofs/barn/verify_elf.py`](barn/verify_elf.py) ties `FeeCode.code` to the compiled `Barn::split_and_credit_fee` routine (77 sBPF instructions) in `market.so`, `market_localnet.so`, and the mainnet dry-run binary. These proofs do **not** claim whole-binary sBPF equivalence: account validation, CPI calls, Token-2022 extensions, anti-manipulation bounds, and upgrade authority lie outside the machine-code proof and are covered by the Rust/Python/LiteSVM test suites and [VM regression](../programs/treasury/tests/fixed_vm.py). Note also that `proofs/farm/` proves abstract `Nat` model properties (`ownerIsInstant`, `validTerms`, `validFees`, `acceptsDeposit` with `1,000,000` raw minimum, fee split, cap bounds) and `proofs/rates/` proves the `100%` breakout rate cap (`360 * amount ≤ supply`) and `720 * burn ≤ supply`.
 
@@ -16,7 +17,7 @@ For `barn`, `replay.py` additionally checks `Abi.target`, `Fixed.target`, and `F
 
 ```sh
 LEAN_BIN=$(ls ~/.elan/toolchains/*/bin/lean | head -n 1)
-python3 proofs/replay.py "$LEAN_BIN" farm observer rates router barn
+python3 proofs/replay.py "$LEAN_BIN" farm observer rates router barn lp_fees
 python3 proofs/barn/verify_elf.py .devnet/deploy/market.so .devnet/deploy/market_localnet.so
 ```
 
